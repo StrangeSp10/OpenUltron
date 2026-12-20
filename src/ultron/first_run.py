@@ -42,6 +42,9 @@ SETUP_HINT = (
 # The cloud AIs that read camera pictures and Pilot's screenshots, in order
 # (vision_mode.IMAGE_SETTING).
 IMAGE_PROVIDER = "ULTRON_IMAGE_PROVIDER"
+# The user's answer on screenshots going to a cloud vision model when no local
+# model can read the screen: "1" yes, "0" no, empty = not asked yet (treated as no).
+SCREEN_CLOUD = "ULTRON_SCREEN_CLOUD"
 
 
 def keys_file() -> Path:
@@ -151,6 +154,12 @@ def render(values: dict[str, str]) -> str:
     ]
     lines += [f"{k}={v.pop(k, '')}" for k in LOCAL_KEYS]
     lines += [
+        "",
+        "# 'What's on my screen' when no local model can read it: 1 = you allowed the",
+        "# screenshot to go to a cloud image model (ULTRON_IMAGE_PROVIDER; never while",
+        "# a password field shows). 0 = you said no. Empty = not asked yet (no).",
+        "# Without a 1, screenshots never leave this PC.",
+        f"{SCREEN_CLOUD}={v.pop(SCREEN_CLOUD, '')}",
         "",
         "# The cloud AIs that read camera pictures (vision mode) and Pilot's",
         "# screenshots, in order: nvidia, openrouter, gemini, openai, claude, or",
@@ -469,6 +478,18 @@ def _ai(ask: Ask, secret: Ask, say: Say, v: dict[str, str]) -> Choice:
     return choice
 
 
+def image_names(v: dict[str, str]) -> list[str]:
+    """The providers that read images, in ULTRON_IMAGE_PROVIDER's order."""
+    from ultron.server.vision_mode import image_order
+
+    return list(dict.fromkeys(name for name, _ in image_order(v)))
+
+
+def cloud_images_possible(v: dict[str, str]) -> bool:
+    """Is a key set for one of the providers that read images?"""
+    return any(v.get(providers()[name][1]) for name in image_names(v))
+
+
 def _choice(name: str) -> Choice:
     return next(c for c in CHOICES if c.provider == name)
 
@@ -633,9 +654,9 @@ def _pick_model(
         return name  # saved by name; download it later with: ollama pull <name>
 
 
-def _ollama(ask: Ask, say: Say, v: dict[str, str], local_only: bool) -> None:
+def _ollama(ask: Ask, say: Say, v: dict[str, str], local_only: bool) -> bool:
     """Which Ollama (one already running here, another port, another PC) and which of
-    its models answer and read the screen."""
+    its models answer and read the screen. True when a local model can read it."""
     say("")
     say("-- Local AI (Ollama) --")
     if local_only:
@@ -656,11 +677,11 @@ def _ollama(ask: Ask, say: Say, v: dict[str, str], local_only: bool) -> None:
         if local_only:
             say("[!] With no Ollama and no cloud AI, Ultron can only run instant")
             say("    commands (time, volume, apps). Run setup again to add one.")
-        return
+        return False
     v["OLLAMA_HOST"] = url
     if models is None:  # saved for later: its models can't be listed now
         say("Its models can't be listed now; run setup again once it is running.")
-        return
+        return False
     say("")
     say("Which model should answer" + (":" if local_only else " when offline:"))
     chat = _pick_model(
@@ -672,12 +693,12 @@ def _ollama(ask: Ask, say: Say, v: dict[str, str], local_only: bool) -> None:
     if picked is not None and picked.vision:
         say(f"{chat} can read images, so it also reads your screen.")
         v["ULTRON_VISION_MODEL"] = chat
-        return
+        return True
     say("")
     say('Which model should read your screen ("what\'s on my screen")?')
     if not any(m.vision for m in models):
         say("None of your models can read images yet.")
-    v["ULTRON_VISION_MODEL"] = _pick_model(
+    reader = _pick_model(
         ask,
         say,
         url,
@@ -685,6 +706,108 @@ def _ollama(ask: Ask, say: Say, v: dict[str, str], local_only: bool) -> None:
         v.get("ULTRON_VISION_MODEL") or DEFAULT_LOCAL_MODEL,
         vision=True,
     )
+    v["ULTRON_VISION_MODEL"] = reader
+    return bool(reader) and has_model(
+        [m.name for m in ollama_list(url) or models], reader
+    )
+
+
+def screen_consent(v: dict[str, str]) -> bool | None:
+    """The user's answer on cloud screen reading: True, False, or None (not asked)."""
+    value = v.get(SCREEN_CLOUD, "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def _screen_cloud(ask: Ask, say: Say, v: dict[str, str], local_ready: bool) -> None:
+    """Ask, and only on a yes allow, screenshots to go to a cloud vision model when
+    no local model can read the screen. The default is no; the answer is kept, so a
+    no isn't asked again at every start."""
+    say("")
+    say("-- Reading your screen in the cloud --")
+    if local_ready:
+        say("Your local model reads your screen, so screenshots stay on this PC.")
+        say("If it ever isn't available, Ultron can use the cloud instead:")
+    else:
+        say("No local model can read your screen, so 'what's on my screen' is off.")
+        say("Ultron can use the cloud instead:")
+    say("  - Only when you ask about your screen, and no local model can read it.")
+    names = ", then ".join(_choice(n).label.split(" (")[0] for n in image_names(v))
+    say(f"  - The screenshot goes to a cloud AI that reads images ({names}).")
+    say("    It shows whatever is on screen: messages, documents, tabs.")
+    say("  - Never while a password field is showing. Ultron doesn't save it;")
+    say("    the provider's own privacy policy applies.")
+    if not cloud_images_possible(v):
+        say("This needs a key for one of those AIs, and none is set: it stays off.")
+        return
+    allowed = _yes(
+        ask,
+        "Allow sending screenshots to the cloud when no local model can read them?",
+        screen_consent(v) is True,
+    )
+    v[SCREEN_CLOUD] = "1" if allowed else "0"
+    say(
+        f"Allowed. Turn it off any time: run setup again, or set {SCREEN_CLOUD}=0 "
+        "in cloud-keys.env."
+        if allowed
+        else f"Not allowed: screenshots never leave this PC. ({SETUP_HINT} changes it.)"
+    )
+
+
+def _suggest(models: list[LocalModel], vision: bool = False) -> str | None:
+    """An installed model to use instead of a missing one: for the screen one that can
+    read images, to answer any but an embedding model."""
+    for m in models:
+        if vision and m.vision:
+            return m.name
+        if not vision and "embed" not in m.name.lower():
+            return m.name
+    return None
+
+
+def review(ask: Ask, say: Say, keys: dict[str, str]) -> dict[str, str] | None:
+    """At each start, before Ultron runs: when the local models set up aren't in
+    Ollama any more, offer installed ones; when no local model can read the screen
+    and the user was never asked, ask about the cloud. Asks nothing when all is well
+    or already answered, and saves only a yes or an answer. The new settings, or
+    None when nothing changed."""
+    v = dict(keys)
+    changed = False
+    url = ollama_url(v.get("OLLAMA_HOST") or None)
+    models = ollama_list(url)
+    local_ready = False
+    if models:
+        names = [m.name for m in models]
+        chat = v.get("OMNIROUTE_LOCAL_FALLBACK") or DEFAULT_LOCAL_MODEL
+        other = _suggest(models)
+        if not has_model(names, chat) and other:
+            say("")
+            say(f"The local model {chat} isn't in Ollama; {other} is.")
+            if _yes(ask, f"Use {other} to answer when offline?", True):
+                v["OMNIROUTE_LOCAL_FALLBACK"] = chat = other
+                changed = True
+        vision = v.get("ULTRON_VISION_MODEL") or DEFAULT_LOCAL_MODEL
+        picked = next((m for m in models if has_model([m.name], vision)), None)
+        local_ready = picked is not None and picked.vision is not False
+        reader = _suggest(models, vision=True)
+        if not local_ready and reader:
+            why = "isn't in Ollama" if picked is None else "can't read images"
+            say("")
+            say(f"The screen-reading model {vision} {why}; {reader} can read images.")
+            if _yes(ask, f"Use {reader} to read your screen?", True):
+                v["ULTRON_VISION_MODEL"] = reader
+                local_ready = changed = True
+    if not local_ready and screen_consent(v) is None and cloud_images_possible(v):
+        _screen_cloud(ask, say, v, local_ready)
+        changed = True
+    if not changed:
+        return None
+    write_keys(v)
+    say(f"[OK] Saved {keys_file()}")
+    return v
 
 
 def run(
@@ -705,9 +828,10 @@ def run(
     try:
         choice = _ai(ask, secret, say, v)
         local_only = not choice.provider and not choice.omniroute
-        _ollama(ask, say, v, local_only=local_only)
+        reads_screen = _ollama(ask, say, v, local_only=local_only)
         if not local_only:
             _image_providers(ask, secret, say, v)
+        _screen_cloud(ask, say, v, reads_screen)
         _extras(ask, secret, say, v)
     except (Skip, KeyboardInterrupt, EOFError):
         say("")
@@ -715,7 +839,7 @@ def run(
         return None
     say("")
     say("Your settings:")
-    shown = (*PROVIDER_KEYS, *key_names(), *LOCAL_KEYS, IMAGE_PROVIDER)
+    shown = (*PROVIDER_KEYS, *key_names(), *LOCAL_KEYS, SCREEN_CLOUD, IMAGE_PROVIDER)
     for k in (*shown, *(k for k, _, _ in EXTRAS)):
         if v.get(k):
             hidden = k.endswith("_KEY") or is_password_setting(k)

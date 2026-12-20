@@ -89,7 +89,7 @@ You can use either one alone. If you have both, [link them](#pc-and-phone-togeth
 - **Instant commands.** Time, volume, media, brightness, lock and opening apps take about 0.1 s, with no AI call.
 - **Your day.** Reminders, a morning brief, Google Calendar, and Gmail that reads and drafts but never sends.
 - **Vision mode.** Show your webcam a meal or a product and ask about it. Hold up an open palm to make Ultron stop talking.
-- **"What's on my screen?"** A model on your own PC looks and explains. The screenshot stays there.
+- **"What's on my screen?"** A model on your own PC looks and explains. The screenshot stays there, unless you allow the cloud for when no local model can read it.
 - **PC care.** System status, app usage, start-up apps, closing apps and clearing temporary files.
 - **Browser, files and clipboard.** It opens web pages, reads them, clicks and types in them, opens your files, and reads your clipboard when you ask.
 - **Telegram.** Send a text or a voice note from anywhere and get a voice reply.
@@ -183,7 +183,7 @@ The timers, alarms, flashlight and volume work before you add any key. Everythin
 - Everything listens on `127.0.0.1` only. Telemetry from upstream is switched off.
 - Your wake word, speech-to-text and voiceprint stay on your PC. Only the text of your request goes to the AI model you chose, and the voice assistant can run fully local.
 - API keys, one-time codes and card numbers are scrubbed before anything reaches a cloud model.
-- "What's on my screen" uses a **local** vision model; those screenshots never leave your PC.
+- "What's on my screen" uses a **local** vision model; those screenshots never leave your PC. Only if you say yes in setup (`ULTRON_SCREEN_CLOUD=1`), and only when no local model can read the screen, the screenshot goes to a cloud image AI instead (NVIDIA, then OpenRouter, or the ones in `ULTRON_IMAGE_PROVIDER`), never while a password field is showing. It's off by default; run `Start Ultron.cmd --setup` or empty that line in `cloud-keys.env` to turn it off again.
 - Vision mode sends one webcam frame per question to a free cloud vision model. It's never saved.
 - When you ask about your mail, calendar or the web, that text goes to the model you chose, like any request.
 - Pilot's driver is a free cloud model by default; you can point `ULTRON_PILOT_MODEL` at another one. Pilot sends the AI the **names** of the buttons on screen. Only to click an icon with no name does it send one picture of that one window to a free cloud vision model, never while a password field is showing, and Ultron doesn't log the picture. That model provider's own policy applies.
@@ -316,7 +316,7 @@ GEMINI_API_KEY=your-key
 
 `custom` covers any other OpenAI-compatible service (Groq, Mistral, Together, LM Studio and so on). `ULTRON_BRAIN_MODEL=<model>` picks another model from your provider. If the provider fails, Ultron falls back to your local Ollama model. One provider at a time: for automatic failover between several, use OmniRoute.
 
-Vision mode (the camera) and Pilot's click-by-sight ask NVIDIA's free vision models, then OpenRouter's. To choose others, or their order, list them: `ULTRON_IMAGE_PROVIDER=gemini,nvidia`. Gemini, OpenAI and Claude read images with their usual model; an item can name another one (`openrouter=google/gemma-4-31b-it:free`), and `glm`, `deepseek` and `custom` need one named. A provider without a key is skipped. `Start Ultron.cmd --setup` asks for this order too. It doesn't change "what's on my screen", which stays on your PC.
+Vision mode (the camera) and Pilot's click-by-sight ask NVIDIA's free vision models, then OpenRouter's. To choose others, or their order, list them: `ULTRON_IMAGE_PROVIDER=gemini,nvidia`. Gemini, OpenAI and Claude read images with their usual model; an item can name another one (`openrouter=google/gemma-4-31b-it:free`), and `glm`, `deepseek` and `custom` need one named. A provider without a key is skipped. `Start Ultron.cmd --setup` asks for this order too. "What's on my screen" stays on your PC; it uses these AIs only if you allowed the cloud for it (`ULTRON_SCREEN_CLOUD=1`).
 
 ## 5. Your keys file
 

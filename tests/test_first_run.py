@@ -27,10 +27,13 @@ def home(monkeypatch, tmp_path):
 DEFAULT = "http://localhost:11434"
 QWEN = first_run.LocalModel("qwen3.5:2b", 2.7, True)
 CODER = first_run.LocalModel("qwen2.5-coder:7b", 4.7, False)
+BIG_QWEN = first_run.LocalModel("qwen3.5:9b", 6.6, True)
 # The two Ollama answers when it is found with qwen3.5:2b: use it, keep that model.
 OLLAMA_OK = ("", "")
 # With a cloud AI, the image AIs' order comes next: Enter keeps it.
 IMAGE_ORDER_KEPT = ""
+# Then, when one of those AIs has its key, the screen question: Enter means no.
+NO_CLOUD_SCREEN = ""
 
 
 def ollama(by_url):
@@ -67,7 +70,14 @@ def test_every_choice_is_a_provider_the_brain_knows():
 
 def test_nvidia_setup():
     values, _ = run(
-        "1", "nvapi-test-key-123456", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", ""
+        "1",
+        "nvapi-test-key-123456",
+        "",
+        *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
+        NO_CLOUD_SCREEN,
+        "n",
+        "",
     )
     assert values["ULTRON_PROVIDER"] == "nvidia"
     assert values["NVIDIA_API_KEY"] == "nvapi-test-key-123456"
@@ -77,12 +87,29 @@ def test_nvidia_setup():
 def test_ok_at_the_model_question_means_the_default(home):
     """Issue #302: "ok" after "[OK] The key works." was saved as the model name."""
     values, _ = run(
-        "1", "nvapi-test-key-123456", "ok", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", ""
+        "1",
+        "nvapi-test-key-123456",
+        "ok",
+        *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
+        NO_CLOUD_SCREEN,
+        "n",
+        "",
     )
     assert values["ULTRON_BRAIN_MODEL"] == ""
     # A saved "ok" is not offered again: Enter now gives the default.
     first_run.write_keys({**values, "ULTRON_BRAIN_MODEL": "ok"})
-    again, _ = run("1", "", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "", first_time=False)
+    again, _ = run(
+        "1",
+        "",
+        "",
+        *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
+        NO_CLOUD_SCREEN,
+        "n",
+        "",
+        first_time=False,
+    )
     assert again["ULTRON_BRAIN_MODEL"] == ""
 
 
@@ -108,6 +135,7 @@ def test_refused_key_can_be_typed_again(monkeypatch):
         "",
         *OLLAMA_OK,
         IMAGE_ORDER_KEPT,
+        NO_CLOUD_SCREEN,
         "n",
         "",
     )
@@ -134,7 +162,7 @@ def test_custom_provider_asks_for_its_address():
 
 def test_local_only_clears_the_provider(home):
     first_run.write_keys({"ULTRON_PROVIDER": "nvidia", "NVIDIA_API_KEY": "k"})
-    values, _ = run("10", *OLLAMA_OK, "n", "", first_time=False)
+    values, _ = run("10", *OLLAMA_OK, NO_CLOUD_SCREEN, "n", "", first_time=False)
     assert values["ULTRON_PROVIDER"] == ""
     assert values["NVIDIA_API_KEY"] == "k"  # kept for later
 
@@ -470,7 +498,16 @@ def test_google_refuses_a_wrong_key_with_a_400(monkeypatch, text, verdict):
 def test_setup_checks_the_key_with_the_providers_model(monkeypatch):
     seen = []
     monkeypatch.setattr(first_run, "check_key", lambda *a: seen.append(a) or True)
-    run("1", "nvapi-test-key-123456", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "")
+    run(
+        "1",
+        "nvapi-test-key-123456",
+        "",
+        *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
+        NO_CLOUD_SCREEN,
+        "n",
+        "",
+    )
     base, _, model = PROVIDERS["nvidia"]
     assert seen == [(base, "nvapi-test-key-123456", model)]
 
@@ -560,7 +597,14 @@ def test_a_number_out_of_range_is_asked_again():
 def test_a_key_that_cant_be_checked_is_saved_anyway(monkeypatch):
     monkeypatch.setattr(first_run, "check_key", lambda *a: None)
     values, _ = run(
-        "1", "nvapi-unchecked-key", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", ""
+        "1",
+        "nvapi-unchecked-key",
+        "",
+        *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
+        NO_CLOUD_SCREEN,
+        "n",
+        "",
     )
     assert values["NVIDIA_API_KEY"] == "nvapi-unchecked-key"
 
@@ -568,7 +612,15 @@ def test_a_key_that_cant_be_checked_is_saved_anyway(monkeypatch):
 def test_a_refused_key_is_kept_when_not_typed_again(monkeypatch):
     monkeypatch.setattr(first_run, "check_key", lambda *a: False)
     values, _ = run(
-        "1", "refused-key-12345", "n", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", ""
+        "1",
+        "refused-key-12345",
+        "n",
+        "",
+        *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
+        NO_CLOUD_SCREEN,
+        "n",
+        "",
     )
     assert values["NVIDIA_API_KEY"] == "refused-key-12345"
 
@@ -644,7 +696,9 @@ def test_setup_hint_fits_the_system(monkeypatch, platform, hint):
 
 
 def test_image_order_is_asked_with_a_cloud_ai_and_kept_on_enter():
-    values, ask = run("1", "nvapi-test-key-123456", "", *OLLAMA_OK, "", "n", "")
+    values, ask = run(
+        "1", "nvapi-test-key-123456", "", *OLLAMA_OK, "", NO_CLOUD_SCREEN, "n", ""
+    )
     assert any("Image AIs" in question for question in ask.asked)
     assert values.get(first_run.IMAGE_PROVIDER, "") == ""  # empty = the default order
 
@@ -660,7 +714,15 @@ def test_a_new_image_order_is_saved_and_a_missing_key_asked():
     names = list(image_models())
     picked = f"{names.index('gemini') + 1},{names.index('nvidia') + 1}"
     values, _ = run(
-        "1", "nvapi-test-key-123456", "", *OLLAMA_OK, picked, "gem-key-1234567", "n", ""
+        "1",
+        "nvapi-test-key-123456",
+        "",
+        *OLLAMA_OK,
+        picked,
+        "gem-key-1234567",
+        NO_CLOUD_SCREEN,
+        "n",
+        "",
     )
     assert values[first_run.IMAGE_PROVIDER] == "gemini,nvidia"
     assert values["GEMINI_API_KEY"] == "gem-key-1234567"
@@ -678,7 +740,9 @@ def test_a_kept_image_provider_keeps_its_own_model(home):
 
     names = list(image_models())
     reordered = f"{names.index('nvidia') + 1},{names.index('openrouter') + 1}"
-    values, _ = run("", "", "", *OLLAMA_OK, reordered, "n", "", first_time=False)
+    values, _ = run(
+        "", "", "", *OLLAMA_OK, reordered, NO_CLOUD_SCREEN, "n", "", first_time=False
+    )
     assert values[first_run.IMAGE_PROVIDER] == (
         "nvidia,openrouter=google/gemma-4-31b-it:free"
     )
@@ -686,3 +750,114 @@ def test_a_kept_image_provider_keeps_its_own_model(home):
 
 def test_the_keys_file_lists_the_image_setting():
     assert f"{first_run.IMAGE_PROVIDER}=" in first_run.render({})
+
+
+def screen_question(ask):
+    """The screen-to-the-cloud questions the setup asked."""
+    return [q for q in ask.asked if "screenshots to the cloud" in q]
+
+
+def test_cloud_screen_reading_is_off_unless_the_user_says_yes():
+    values, ask = run(
+        "1", "nvapi-test-key-123456", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "", "n", ""
+    )
+    assert screen_question(ask) and screen_question(ask)[0].endswith("[y/N]: ")
+    assert values["ULTRON_SCREEN_CLOUD"] == "0"  # a no is kept: not asked at each start
+
+
+def test_yes_allows_cloud_screen_reading():
+    values, _ = run(
+        "1", "nvapi-test-key-123456", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "y", "n", ""
+    )
+    assert values["ULTRON_SCREEN_CLOUD"] == "1"
+
+
+def test_asked_even_with_no_local_reader(monkeypatch):
+    monkeypatch.setattr(first_run, "ollama_list", ollama({}))
+    # no Ollama: skip its address; then yes to the cloud
+    values, ask = run(
+        "1", "nvapi-test-key-123456", "", "", IMAGE_ORDER_KEPT, "y", "n", ""
+    )
+    assert screen_question(ask)
+    assert values["ULTRON_SCREEN_CLOUD"] == "1"
+
+
+def test_not_asked_without_a_vision_key():
+    values, ask = run("10", *OLLAMA_OK, "n", "")
+    assert not screen_question(ask)
+    assert not values.get("ULTRON_SCREEN_CLOUD")
+
+
+def test_rerun_offers_the_current_answer_and_can_take_it_back(home):
+    first_run.write_keys(
+        {
+            "ULTRON_PROVIDER": "nvidia",
+            "NVIDIA_API_KEY": "n" * 20,
+            "ULTRON_SCREEN_CLOUD": "1",
+        }
+    )
+    values, ask = run(
+        "", "", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "n", "", first_time=False
+    )
+    assert screen_question(ask)[0].endswith("[Y/n]: ")  # the current yes is the default
+    assert values["ULTRON_SCREEN_CLOUD"] == "0"
+
+
+def test_the_setting_is_in_the_file_with_its_explanation(home):
+    text = first_run.write_keys({"ULTRON_SCREEN_CLOUD": "1"}).read_text("utf-8")
+    assert "\nULTRON_SCREEN_CLOUD=1\n" in text
+    assert "never while" in text and "password" in text
+
+
+NVIDIA = {"ULTRON_PROVIDER": "nvidia", "NVIDIA_API_KEY": "n" * 20}
+
+
+def review(keys, *answers):
+    """Run the start-up review with scripted answers."""
+    ask = scripted(*answers)
+    return first_run.review(ask, lambda s: None, keys), ask
+
+
+def test_review_asks_nothing_when_all_is_well(home):
+    keys = {**NVIDIA, "OMNIROUTE_LOCAL_FALLBACK": "qwen3.5:2b"}
+    assert review(keys)[0] is None  # no question asked (it would fail)
+    assert not first_run.keys_file().exists()  # nothing saved
+
+
+def test_review_offers_an_installed_model_for_a_missing_one(monkeypatch):
+    monkeypatch.setattr(first_run, "ollama_list", ollama({DEFAULT: [CODER, BIG_QWEN]}))
+    values, ask = review({**NVIDIA, "ULTRON_SCREEN_CLOUD": "0"}, "", "")
+    assert values["OMNIROUTE_LOCAL_FALLBACK"] == "qwen2.5-coder:7b"
+    assert values["ULTRON_VISION_MODEL"] == "qwen3.5:9b"  # one that reads images
+    assert first_run.read_keys()["ULTRON_VISION_MODEL"] == "qwen3.5:9b"  # saved
+
+
+def test_review_saves_nothing_on_no(monkeypatch):
+    monkeypatch.setattr(first_run, "ollama_list", ollama({DEFAULT: [CODER, BIG_QWEN]}))
+    values, _ = review({**NVIDIA, "ULTRON_SCREEN_CLOUD": "0"}, "n", "n")
+    assert values is None
+    assert not first_run.keys_file().exists()
+
+
+def test_review_asks_consent_once_when_nothing_reads_the_screen(monkeypatch):
+    monkeypatch.setattr(first_run, "ollama_list", ollama({}))  # no Ollama
+    values, ask = review(dict(NVIDIA), "")
+    assert screen_question(ask)[0].endswith("[y/N]: ")
+    assert values["ULTRON_SCREEN_CLOUD"] == "0"
+    # answered: the next start asks nothing
+    assert review(values)[0] is None
+
+
+def test_review_does_not_ask_again_after_a_yes_or_without_a_key(monkeypatch):
+    monkeypatch.setattr(first_run, "ollama_list", ollama({}))
+    assert review({**NVIDIA, "ULTRON_SCREEN_CLOUD": "1"})[0] is None
+    assert review({"ULTRON_PROVIDER": "gemini", "GEMINI_API_KEY": "g" * 20})[0] is None
+
+
+def test_review_asks_consent_when_the_reader_cant_read_images(monkeypatch):
+    monkeypatch.setattr(first_run, "ollama_list", ollama({DEFAULT: [CODER]}))
+    keys = {**NVIDIA, "OMNIROUTE_LOCAL_FALLBACK": "qwen2.5-coder:7b"}
+    keys["ULTRON_VISION_MODEL"] = "qwen2.5-coder:7b"
+    values, ask = review(keys, "y")
+    assert screen_question(ask)
+    assert values["ULTRON_SCREEN_CLOUD"] == "1"
