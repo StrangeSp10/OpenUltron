@@ -547,9 +547,26 @@ def _read_screen_cloud(b64: str, question: str) -> str:
 
     q = (question or "What is on this screen?").strip()[:400]
     out = vision_mode.look(b64, q, prompt=SCREEN_PROMPT.format(q=q), local=False)
-    return out or (
-        "I couldn't reach a cloud vision model either. Reading the screen in the "
-        "cloud needs an NVIDIA or OpenRouter key."
+    if out:
+        return out
+    from ultron.server.cloud_router import _load_keys
+
+    keys = _load_keys()
+    keyed_models = [
+        model
+        for _, key_name, model in vision_mode.cloud_models(keys)
+        if keys.get(key_name) or os.environ.get(key_name)
+    ]
+    if not keyed_models:
+        return (
+            "No local vision model is running, and reading the screen in the cloud "
+            "needs a key for one of the image AIs (NVIDIA, OpenRouter, or the ones "
+            "in ULTRON_IMAGE_PROVIDER)."
+        )
+    return (
+        "No local vision model is running, and the cloud image models didn't answer "
+        f"({', '.join(keyed_models)}; they may be busy). Try again in a few minutes, "
+        "or start Ollama."
     )
 
 

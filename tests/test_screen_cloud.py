@@ -100,7 +100,26 @@ def test_no_password_check_means_no_picture(screen, monkeypatch):
     assert screen["looks"] == []
 
 
-def test_cloud_without_an_answer_says_what_it_needs(screen):
+@pytest.fixture
+def no_image_keys_in_env(monkeypatch):
+    """Only the fake keys file holds keys: none from the real environment."""
+    for name in ("NVIDIA_API_KEY", "OPENROUTER_API_KEY", "ULTRON_IMAGE_PROVIDER"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_cloud_without_an_answer_or_a_key_says_what_it_needs(
+    screen, no_image_keys_in_env
+):
     screen["keys"] = {"ULTRON_SCREEN_CLOUD": "1"}
     screen["cloud"] = ""
-    assert "NVIDIA or OpenRouter key" in assistant_tools.read_screen("what's this?")
+    reply = assistant_tools.read_screen("what's this?")
+    assert "needs a key for one of the image AIs" in reply
+
+
+def test_cloud_without_an_answer_but_with_a_key_may_be_busy(
+    screen, no_image_keys_in_env
+):
+    screen["keys"] = {"ULTRON_SCREEN_CLOUD": "1", "NVIDIA_API_KEY": "k"}
+    screen["cloud"] = ""
+    reply = assistant_tools.read_screen("what's this?")
+    assert "may be busy" in reply and "needs a key" not in reply

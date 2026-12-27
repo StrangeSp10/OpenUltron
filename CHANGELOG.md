@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Cloud screen reading, only with a yes.** When no local model can read the screen,
+"what's on my screen" can send the screenshot to a cloud image AI (NVIDIA, then
+OpenRouter, or the ones in `ULTRON_IMAGE_PROVIDER`), but only if the user said yes
+in setup (`ULTRON_SCREEN_CLOUD=1`), and never while a password field is showing.
+It's off by default, and an empty line in `cloud-keys.env` takes the yes back at
+once. When the cloud doesn't answer, Ultron says whether a key is missing or the
+service may be busy. At each start with a console, the launcher offers installed
+models for missing ones and asks about the cloud once if nothing can read the
+screen.
+
 **Choose the AIs that read images.** `ULTRON_IMAGE_PROVIDER` lists the cloud AIs
 that read vision mode's camera pictures and Pilot's click-by-sight screenshots, in
 order, in the same form as `ULTRON_PROVIDER` (`gemini,nvidia`; an item can name its
