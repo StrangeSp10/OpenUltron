@@ -85,15 +85,20 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 }
 
 
+# Direct providers that take reasoning_effort (tested 2026-12-21: without "none",
+# NVIDIA's Nemotron thought for 17 s, used the whole token limit and said nothing).
+_ACCEPT_REASONING_EFFORT = ("integrate.api.nvidia.com", "openrouter.ai")
+
+
 def _accepts_reasoning_effort(url: str, headers: dict[str, str]) -> bool:
     """Whether the endpoint understands ``reasoning_effort: "none"``.
 
     OmniRoute's combos accept it. Among direct providers, NVIDIA's hosted
     Nemotron models need it: without it they spend the token budget on hidden
-    reasoning and return empty content. Other providers differ, so keep
-    omitting it there.
+    reasoning and return empty content. OpenRouter passes it on to its models.
+    Other providers differ, so keep omitting it there.
     """
-    return not headers or "integrate.api.nvidia.com" in url
+    return not headers or any(host in url for host in _ACCEPT_REASONING_EFFORT)
 
 
 def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
@@ -814,6 +819,11 @@ class _NoLocalModel(_NoBrain):
     """Ollama is running, but LOCAL_MODEL was never pulled."""
 
 
+class EmptyAnswer(Exception):
+    """The model ended without text or a tool call (e.g. it spent every token
+    thinking): a failure, so the next model or the local one takes over."""
+
+
 # Which ear answered last, and why it changed. A mode that quietly moves — a dead key,
 # a refused gateway, a local model that was pulled yesterday and is gone today — is the
 # single hardest thing to see from a bug report, so the switch is written once, when it
@@ -939,8 +949,11 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
             _OMNIROUTE_DOWN_UNTIL = 0.0
         data = r.json()
         _BRAIN.update(model=data.get("model", ""), ms=int((time.time() - t) * 1000))
+        message = data["choices"][0]["message"]
+        if not (message.get("content") or "").strip() and not message.get("tool_calls"):
+            raise EmptyAnswer(model)
         _say_route("cloud")
-        return data["choices"][0]["message"]
+        return message
     except Exception as exc:
         if (
             not headers
@@ -1017,6 +1030,8 @@ def _why_no_brain(exc: Exception, headers: dict[str, str]) -> str:
             f"My AI provider {who} didn't accept the key. Check it in "
             "cloud-keys.env and restart me."
         )
+    if isinstance(exc, EmptyAnswer):
+        return f"My AI provider {who} sent an empty answer. Try asking again."
     if status == 429:
         return f"I've reached my AI provider's usage limit on {who}. Try again later."
     if status >= 500:
@@ -1131,6 +1146,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
                         slot["function"]["name"] or fn.get("name") or ""
                     )
                     slot["function"]["arguments"] += fn.get("arguments") or ""
+        if not content.strip() and not calls:
+            raise EmptyAnswer(model_id)  # nothing was sent: another model may answer
     except Exception as exc:
         if content or calls:
             raise

@@ -84,6 +84,11 @@ once.
   Ultron just stopped replying. The tray now checks it every 5 seconds, restarts it
   after about 30 seconds without an answer and says so; after two failed restarts
   it waits for **Restart server** in the tray menu.
+- A model that finished without a word (it spent every token "thinking") ended
+  the reply silently, and the window then said it had ignored "my own voice".
+  An empty answer now counts as a failure: another model or the local one takes
+  over, and when nothing answers the window says so plainly. OpenRouter now gets
+  `reasoning_effort: "none"` too, as NVIDIA does.
 - On macOS, "open Chrome" (and any other app) failed with `module 'os' has no
   attribute 'startfile'`. Installed apps are now opened with `open`, and any
   installed app can be opened by name without a model call.
