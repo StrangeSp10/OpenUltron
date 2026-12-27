@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Choose the AIs that read images.** `ULTRON_IMAGE_PROVIDER` lists the cloud AIs
+that read vision mode's camera pictures and Pilot's click-by-sight screenshots, in
+order, in the same form as `ULTRON_PROVIDER` (`gemini,nvidia`; an item can name its
+model: `openrouter=<model>`). Gemini, OpenAI and Claude can read images now. Empty
+keeps NVIDIA, then OpenRouter. `Start Ultron.cmd --setup` asks for the order, and a
+failed image call logs its HTTP status. "What's on my screen" is unchanged: it
+stays on the PC.
+
 **Faster voice.** Hands-free with the local ears writes your sentence down while you
 pause, and answers as soon as it reads as finished instead of always waiting the full
 pause. The first words are spoken sooner.

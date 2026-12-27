@@ -316,6 +316,8 @@ GEMINI_API_KEY=your-key
 
 `custom` covers any other OpenAI-compatible service (Groq, Mistral, Together, LM Studio and so on). `ULTRON_BRAIN_MODEL=<model>` picks another model from your provider. If the provider fails, Ultron falls back to your local Ollama model. One provider at a time: for automatic failover between several, use OmniRoute.
 
+Vision mode (the camera) and Pilot's click-by-sight ask NVIDIA's free vision models, then OpenRouter's. To choose others, or their order, list them: `ULTRON_IMAGE_PROVIDER=gemini,nvidia`. Gemini, OpenAI and Claude read images with their usual model; an item can name another one (`openrouter=google/gemma-4-31b-it:free`), and `glm`, `deepseek` and `custom` need one named. A provider without a key is skipped. `Start Ultron.cmd --setup` asks for this order too. It doesn't change "what's on my screen", which stays on your PC.
+
 ## 5. Your keys file
 
 Create `~/.openjarvis/cloud-keys.env` (on Windows: `C:\Users\<you>\.openjarvis\cloud-keys.env`). The desktop app loads it at start and never logs the values. It lives outside the repo, so it can never be committed.

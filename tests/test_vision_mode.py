@@ -150,3 +150,85 @@ def test_a_failed_vision_model_is_skipped_for_a_while(monkeypatch):
     assert vision_mode.look(JPEG, "what?") == "an apple"
     assert vision_mode.look(JPEG, "what?") == "an apple"
     assert tried == ["m1"]  # the second look went straight to the local model
+
+
+# -- ULTRON_IMAGE_PROVIDER: which cloud AIs read images, in order ---------------------
+
+
+@pytest.fixture
+def no_image_setting(monkeypatch):
+    monkeypatch.delenv(vision_mode.IMAGE_SETTING, raising=False)
+    monkeypatch.delenv("ULTRON_API_BASE", raising=False)
+
+
+def test_without_the_setting_the_order_is_unchanged(no_image_setting):
+    assert vision_mode.cloud_models({}) == vision_mode.CLOUD
+
+
+def test_the_setting_orders_providers_and_names_models(no_image_setting):
+    gemini_base, gemini_key, gemini_model = ultron_brain.PROVIDERS["gemini"]
+    openrouter_base, openrouter_key, _ = ultron_brain.PROVIDERS["openrouter"]
+    keys = {vision_mode.IMAGE_SETTING: "gemini, openrouter=google/gemma-4-31b-it:free"}
+    assert vision_mode.cloud_models(keys) == [
+        (gemini_base, gemini_key, gemini_model),
+        (openrouter_base, openrouter_key, "google/gemma-4-31b-it:free"),
+    ]
+
+
+def test_a_provider_without_an_image_model_or_an_unknown_one_is_left_out(
+    no_image_setting, caplog
+):
+    keys = {vision_mode.IMAGE_SETTING: "glm, bogus, nvidia"}
+    models = [m for _, _, m in vision_mode.cloud_models(keys)]
+    assert models == vision_mode.image_models()["nvidia"]
+    assert "glm=<model>" in caplog.text and "'bogus'" in caplog.text
+
+
+def test_custom_needs_its_base_and_a_model(no_image_setting):
+    keys = {
+        vision_mode.IMAGE_SETTING: "custom=llava",
+        "ULTRON_API_BASE": "https://llm.example/v1/",
+    }
+    assert vision_mode.cloud_models(keys) == [
+        ("https://llm.example/v1", "ULTRON_API_KEY", "llava")
+    ]
+
+
+def test_look_follows_the_order_and_sends_effort_only_where_tested(
+    no_image_setting, monkeypatch
+):
+    import httpx
+
+    from ultron.server import cloud_router
+
+    gemini_base, gemini_key, _ = ultron_brain.PROVIDERS["gemini"]
+    nvidia_base, nvidia_key, _ = ultron_brain.PROVIDERS["nvidia"]
+    requests = []
+
+    class Answer:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "a cat"}}]}
+
+    def post(url, **kw):
+        requests.append((url, kw["json"]))
+        if url.startswith(gemini_base):
+            raise httpx.ConnectError("refused")
+        return Answer()
+
+    keys = {
+        vision_mode.IMAGE_SETTING: "gemini,nvidia",
+        gemini_key: "g",
+        nvidia_key: "n",
+    }
+    monkeypatch.setattr(cloud_router, "_load_keys", lambda: keys)
+    monkeypatch.setattr(vision_mode.httpx, "post", post)
+    vision_mode._DOWN.clear()
+    assert vision_mode.look(JPEG, "what?") == "a cat"
+    (gemini_url, gemini_body), (nvidia_url, nvidia_body) = requests
+    assert gemini_url.startswith(gemini_base) and nvidia_url.startswith(nvidia_base)
+    assert "reasoning_effort" not in gemini_body
+    assert nvidia_body["reasoning_effort"] == "none"
+    vision_mode._DOWN.clear()

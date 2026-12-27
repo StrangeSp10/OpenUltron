@@ -29,6 +29,8 @@ QWEN = first_run.LocalModel("qwen3.5:2b", 2.7, True)
 CODER = first_run.LocalModel("qwen2.5-coder:7b", 4.7, False)
 # The two Ollama answers when it is found with qwen3.5:2b: use it, keep that model.
 OLLAMA_OK = ("", "")
+# With a cloud AI, the image AIs' order comes next: Enter keeps it.
+IMAGE_ORDER_KEPT = ""
 
 
 def ollama(by_url):
@@ -64,7 +66,9 @@ def test_every_choice_is_a_provider_the_brain_knows():
 
 
 def test_nvidia_setup():
-    values, _ = run("1", "nvapi-test-key-123456", "", *OLLAMA_OK, "n", "")
+    values, _ = run(
+        "1", "nvapi-test-key-123456", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", ""
+    )
     assert values["ULTRON_PROVIDER"] == "nvidia"
     assert values["NVIDIA_API_KEY"] == "nvapi-test-key-123456"
     assert values["ULTRON_BRAIN_MODEL"] == ""  # empty = the provider's default
@@ -72,11 +76,13 @@ def test_nvidia_setup():
 
 def test_ok_at_the_model_question_means_the_default(home):
     """Issue #302: "ok" after "[OK] The key works." was saved as the model name."""
-    values, _ = run("1", "nvapi-test-key-123456", "ok", *OLLAMA_OK, "n", "")
+    values, _ = run(
+        "1", "nvapi-test-key-123456", "ok", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", ""
+    )
     assert values["ULTRON_BRAIN_MODEL"] == ""
     # A saved "ok" is not offered again: Enter now gives the default.
     first_run.write_keys({**values, "ULTRON_BRAIN_MODEL": "ok"})
-    again, _ = run("1", "", "", *OLLAMA_OK, "n", "", first_time=False)
+    again, _ = run("1", "", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "", first_time=False)
     assert again["ULTRON_BRAIN_MODEL"] == ""
 
 
@@ -95,7 +101,15 @@ def test_refused_key_can_be_typed_again(monkeypatch):
     results = iter([False, True])
     monkeypatch.setattr(first_run, "check_key", lambda *a: next(results))
     values, _ = run(
-        "1", "bad-key-123456789", "y", "good-key-123456789", "", *OLLAMA_OK, "n", ""
+        "1",
+        "bad-key-123456789",
+        "y",
+        "good-key-123456789",
+        "",
+        *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
+        "n",
+        "",
     )
     assert values["NVIDIA_API_KEY"] == "good-key-123456789"
 
@@ -108,6 +122,7 @@ def test_custom_provider_asks_for_its_address():
         "sk-1",
         "m1",
         *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
         "n",
         "",
     )
@@ -126,20 +141,36 @@ def test_local_only_clears_the_provider(home):
 
 def test_rerun_keeps_current_values_on_enter(home):
     first_run.write_keys({"ULTRON_PROVIDER": "gemini", "GEMINI_API_KEY": "g" * 20})
-    values, ask = run("", "", "", *OLLAMA_OK, "n", "", first_time=False)
+    values, ask = run(
+        "", "", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "", first_time=False
+    )
     assert values["ULTRON_PROVIDER"] == "gemini"
     assert values["GEMINI_API_KEY"] == "g" * 20
     assert any("Enter keeps ...gggg" in q for q in ask.asked)
 
 
 def test_extras():
-    values, _ = run("1", "", "", *OLLAMA_OK, "y", "Asha", "Pune", "", "", "", "", "")
+    values, _ = run(
+        "1",
+        "",
+        "",
+        *OLLAMA_OK,
+        IMAGE_ORDER_KEPT,
+        "y",
+        "Asha",
+        "Pune",
+        "",
+        "",
+        "",
+        "",
+        "",
+    )
     assert values["ULTRON_CREATOR"] == "Asha"
     assert values["ULTRON_HOME_CITY"] == "Pune"
 
 
 def test_declining_to_save():
-    values, _ = run("1", "", "", *OLLAMA_OK, "n", "n")
+    values, _ = run("1", "", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "n")
     assert values is None
 
 
@@ -208,7 +239,9 @@ def test_saved_passwords_never_show_in_the_setup_window(home):
         }
     )
     shown_lines = []
-    ask = scripted("", "", "", *OLLAMA_OK, "y", "", "", "", "", "", "", "")
+    ask = scripted(
+        "", "", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "y", "", "", "", "", "", "", ""
+    )
     first_run.run(ask=ask, secret=ask, say=shown_lines.append, first_time=False)
     screen = "\n".join(ask.asked + shown_lines)
     for secret_part in ("abcd", "mnop", "AAbb", "IIjj", "123456789", "nvapi"):
@@ -437,7 +470,7 @@ def test_google_refuses_a_wrong_key_with_a_400(monkeypatch, text, verdict):
 def test_setup_checks_the_key_with_the_providers_model(monkeypatch):
     seen = []
     monkeypatch.setattr(first_run, "check_key", lambda *a: seen.append(a) or True)
-    run("1", "nvapi-test-key-123456", "", *OLLAMA_OK, "n", "")
+    run("1", "nvapi-test-key-123456", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "")
     base, _, model = PROVIDERS["nvidia"]
     assert seen == [(base, "nvapi-test-key-123456", model)]
 
@@ -512,37 +545,43 @@ def test_omniroute_installed_by_npm_or_on_path(home, monkeypatch):
 
 def test_a_dash_clears_a_saved_value(home):
     first_run.write_keys({"ULTRON_PROVIDER": "gemini", "GEMINI_API_KEY": "g" * 20})
-    values, _ = run("", "-", "", *OLLAMA_OK, "n", "", first_time=False)
+    values, _ = run(
+        "", "-", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "", first_time=False
+    )
     assert values["GEMINI_API_KEY"] == ""
 
 
 def test_a_number_out_of_range_is_asked_again():
-    values, ask = run("99", "1", "", "", *OLLAMA_OK, "n", "")
+    values, ask = run("99", "1", "", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "")
     assert values["ULTRON_PROVIDER"] == "nvidia"
     assert sum(q.startswith("Choose 1-10") for q in ask.asked) == 2
 
 
 def test_a_key_that_cant_be_checked_is_saved_anyway(monkeypatch):
     monkeypatch.setattr(first_run, "check_key", lambda *a: None)
-    values, _ = run("1", "nvapi-unchecked-key", "", *OLLAMA_OK, "n", "")
+    values, _ = run(
+        "1", "nvapi-unchecked-key", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", ""
+    )
     assert values["NVIDIA_API_KEY"] == "nvapi-unchecked-key"
 
 
 def test_a_refused_key_is_kept_when_not_typed_again(monkeypatch):
     monkeypatch.setattr(first_run, "check_key", lambda *a: False)
-    values, _ = run("1", "refused-key-12345", "n", "", *OLLAMA_OK, "n", "")
+    values, _ = run(
+        "1", "refused-key-12345", "n", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", ""
+    )
     assert values["NVIDIA_API_KEY"] == "refused-key-12345"
 
 
 @pytest.mark.parametrize("is_installed", [True, False])
 def test_omniroute_choice_writes_its_model_once(home, monkeypatch, is_installed):
     monkeypatch.setattr(first_run, "omniroute_installed", lambda: is_installed)
-    values, _ = run("9", *OLLAMA_OK, "n", "")
+    values, _ = run("9", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "")
     assert values["ULTRON_PROVIDER"] == ""
     config = first_run.config_file()
     assert 'default_model = "ultron-free"' in config.read_text(encoding="utf-8")
     config.write_text("# the user's own\n", encoding="utf-8")
-    run("9", *OLLAMA_OK, "n", "")
+    run("9", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", "")
     assert config.read_text(encoding="utf-8") == "# the user's own\n"  # kept
 
 
@@ -574,7 +613,7 @@ def test_a_model_not_downloaded_now_is_saved_by_name(monkeypatch):
 
 
 def test_ctrl_c_at_the_save_question_saves_nothing():
-    values, _ = run("1", "", "", *OLLAMA_OK, "n", KeyboardInterrupt())
+    values, _ = run("1", "", "", *OLLAMA_OK, IMAGE_ORDER_KEPT, "n", KeyboardInterrupt())
     assert values is None
 
 
@@ -599,3 +638,51 @@ def test_setup_hint_fits_the_system(monkeypatch, platform, hint):
     # Linux users were told to run a Windows file (#384).
     monkeypatch.setattr(sys, "platform", platform)
     assert runpy.run_path(first_run.__file__)["SETUP_HINT"] == hint
+
+
+# -- the image AIs' order --------------------------------------------------------
+
+
+def test_image_order_is_asked_with_a_cloud_ai_and_kept_on_enter():
+    values, ask = run("1", "nvapi-test-key-123456", "", *OLLAMA_OK, "", "n", "")
+    assert any("Image AIs" in question for question in ask.asked)
+    assert values.get(first_run.IMAGE_PROVIDER, "") == ""  # empty = the default order
+
+
+def test_local_only_is_not_asked_about_image_ais():
+    values, ask = run("10", *OLLAMA_OK, "n", "")
+    assert not any("Image AIs" in question for question in ask.asked)
+
+
+def test_a_new_image_order_is_saved_and_a_missing_key_asked():
+    from ultron.server.vision_mode import image_models
+
+    names = list(image_models())
+    picked = f"{names.index('gemini') + 1},{names.index('nvidia') + 1}"
+    values, _ = run(
+        "1", "nvapi-test-key-123456", "", *OLLAMA_OK, picked, "gem-key-1234567", "n", ""
+    )
+    assert values[first_run.IMAGE_PROVIDER] == "gemini,nvidia"
+    assert values["GEMINI_API_KEY"] == "gem-key-1234567"
+
+
+def test_a_kept_image_provider_keeps_its_own_model(home):
+    first_run.write_keys(
+        {
+            "ULTRON_PROVIDER": "nvidia",
+            "NVIDIA_API_KEY": "nvapi-0000000000001234",
+            first_run.IMAGE_PROVIDER: "openrouter=google/gemma-4-31b-it:free,nvidia",
+        }
+    )
+    from ultron.server.vision_mode import image_models
+
+    names = list(image_models())
+    reordered = f"{names.index('nvidia') + 1},{names.index('openrouter') + 1}"
+    values, _ = run("", "", "", *OLLAMA_OK, reordered, "n", "", first_time=False)
+    assert values[first_run.IMAGE_PROVIDER] == (
+        "nvidia,openrouter=google/gemma-4-31b-it:free"
+    )
+
+
+def test_the_keys_file_lists_the_image_setting():
+    assert f"{first_run.IMAGE_PROVIDER}=" in first_run.render({})

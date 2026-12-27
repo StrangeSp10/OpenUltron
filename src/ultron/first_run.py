@@ -39,6 +39,9 @@ SETUP_HINT = (
     if sys.platform == "win32"
     else "uv run python -m ultron.launcher --setup --no-start"  # in Ultron's folder
 )
+# The cloud AIs that read camera pictures and Pilot's screenshots, in order
+# (vision_mode.IMAGE_SETTING).
+IMAGE_PROVIDER = "ULTRON_IMAGE_PROVIDER"
 
 
 def keys_file() -> Path:
@@ -147,6 +150,13 @@ def render(values: dict[str, str]) -> str:
         "# your screen. Empty = http://localhost:11434 and qwen3.5:2b.",
     ]
     lines += [f"{k}={v.pop(k, '')}" for k in LOCAL_KEYS]
+    lines += [
+        "",
+        "# The cloud AIs that read camera pictures (vision mode) and Pilot's",
+        "# screenshots, in order: nvidia, openrouter, gemini, openai, claude, or",
+        "# name=model. Empty = nvidia, then openrouter.",
+        f"{IMAGE_PROVIDER}={v.pop(IMAGE_PROVIDER, '')}",
+    ]
     if v:
         lines += ["", "# Other settings"] + [f"{k}={val}" for k, val in v.items()]
     return "\n".join(lines) + "\n"
@@ -459,6 +469,66 @@ def _ai(ask: Ask, secret: Ask, say: Say, v: dict[str, str]) -> Choice:
     return choice
 
 
+def _choice(name: str) -> Choice:
+    return next(c for c in CHOICES if c.provider == name)
+
+
+def _pick_list(
+    ask: Ask, say: Say, names: list[str], current: list[str], question: str
+) -> list[str]:
+    """Several providers in order, by number ("2,3"). Enter keeps *current*."""
+    for i, name in enumerate(names, 1):
+        say(f"  {i}) {_choice(name).label}")
+    now = ",".join(str(names.index(n) + 1) for n in current if n in names)
+    while True:
+        a = ask(f"{question} [{now}]: ").strip()
+        if not a:
+            return [n for n in current if n in names]
+        parts = [x.strip() for x in a.split(",") if x.strip()]
+        if parts and all(x.isdigit() and 1 <= int(x) <= len(names) for x in parts):
+            return list(dict.fromkeys(names[int(x) - 1] for x in parts))
+        say(f"Type numbers from 1 to {len(names)}, separated by commas.")
+
+
+def _keys_for(
+    ask: Ask, secret: Ask, say: Say, v: dict[str, str], names: list[str]
+) -> None:
+    """Ask the key of each provider that hasn't one yet."""
+    for name in names:
+        base, key_name, default_model = providers()[name]
+        if not v.get(key_name):
+            say("")
+            say(f"{_choice(name).label} needs its key.")
+            v[key_name] = _ask_key(
+                ask, secret, say, _choice(name), base, key_name, "", default_model
+            )
+
+
+def _image_providers(ask: Ask, secret: Ask, say: Say, v: dict[str, str]) -> None:
+    """Which cloud AIs read camera pictures and Pilot's screenshots, in order.
+    Saved as ULTRON_IMAGE_PROVIDER; a kept item's own model (name=model) stays."""
+    from ultron.server.vision_mode import image_models, image_order
+
+    names = list(image_models())
+    current = image_order(v)
+    current_names = [name for name, _ in current]
+    say("")
+    say("-- AIs that read images --")
+    say("Vision mode (your camera) and Pilot (clicking by sight) send one picture")
+    say("to a cloud AI that reads images. Which ones, in order? The first is tried")
+    say("first; if it fails or is busy, the next one.")
+    picked = _pick_list(
+        ask, say, names, current_names, "Image AIs, in order (e.g. 1,2)"
+    )
+    if picked == current_names:  # unchanged: the setting stays as it is
+        return
+    models = dict(current)
+    v[IMAGE_PROVIDER] = ",".join(
+        f"{n}={models[n]}" if models.get(n) else n for n in picked
+    )
+    _keys_for(ask, secret, say, v, [n for n in picked if n not in current_names])
+
+
 def _omniroute(say: Say) -> None:
     if omniroute_installed():
         say("OmniRoute is installed. Ultron starts it for you.")
@@ -634,7 +704,10 @@ def run(
     say(f"You can come back to this any time with: {SETUP_HINT}")
     try:
         choice = _ai(ask, secret, say, v)
-        _ollama(ask, say, v, local_only=not choice.provider and not choice.omniroute)
+        local_only = not choice.provider and not choice.omniroute
+        _ollama(ask, say, v, local_only=local_only)
+        if not local_only:
+            _image_providers(ask, secret, say, v)
         _extras(ask, secret, say, v)
     except (Skip, KeyboardInterrupt, EOFError):
         say("")
@@ -642,7 +715,8 @@ def run(
         return None
     say("")
     say("Your settings:")
-    for k in (*PROVIDER_KEYS, *key_names(), *LOCAL_KEYS, *(k for k, _, _ in EXTRAS)):
+    shown = (*PROVIDER_KEYS, *key_names(), *LOCAL_KEYS, IMAGE_PROVIDER)
+    for k in (*shown, *(k for k, _, _ in EXTRAS)):
         if v.get(k):
             hidden = k.endswith("_KEY") or is_password_setting(k)
             say(f"  {k} = {mask(v[k], is_password_setting(k)) if hidden else v[k]}")
